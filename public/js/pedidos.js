@@ -639,35 +639,95 @@ function urlArchivo(trabajoId, key, forzarDescarga) {
   return `/api/archivos?${params.toString()}`;
 }
 
+// El servidor arma cada zip EN MEMORIA (tope: 100 archivos y 50 MB por pedido de zip). Por eso
+// un pedido grande se pide en partes: de a MAX_KEYS_POR_ZIP archivos y, si el servidor contesta
+// 413 (esa parte pesa de más), la parte se divide a la mitad y se reintenta. Un archivo que solo
+// ya no entra en un zip se descarga suelto. Los zips se bajan a medida que están listos
+// ("pedido-42-parte-1.zip", "-parte-2"…); si todo entra en uno, se llama "pedido-42.zip" como siempre.
+const MAX_KEYS_POR_ZIP = 30;
+
+function bajarBlob(blob, nombre) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nombre;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 async function descargarZip(trabajoId, archivos, boton) {
   const keys = archivos.map((a) => a.r2_key).filter(Boolean);
   if (keys.length === 0) return;
 
   const textoOriginal = boton.textContent;
   boton.disabled = true;
-  boton.textContent = 'Armando .zip…';
+
+  const cola = [];
+  for (let i = 0; i < keys.length; i += MAX_KEYS_POR_ZIP) cola.push(keys.slice(i, i + MAX_KEYS_POR_ZIP));
+  let modoPartes = cola.length > 1; // si se divide una parte, también pasa a modo partes
+  let parte = 0;
+  let archivosBajados = 0;
+  let faltantes = 0;
+  const sueltos = [];
 
   try {
-    const res = await fetch('/api/archivos/zip', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ trabajo_id: trabajoId, keys }),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || `Error ${res.status}`);
+    while (cola.length) {
+      const grupo = cola.shift();
+      const pendientes = grupo.length + cola.reduce((n, g) => n + g.length, 0);
+      boton.textContent = keys.length > MAX_KEYS_POR_ZIP
+        ? `Armando .zip… ${keys.length - pendientes}/${keys.length}`
+        : 'Armando .zip…';
+
+      const res = await fetch('/api/archivos/zip', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ trabajo_id: trabajoId, keys: grupo }),
+      });
+
+      if (res.status === 413) {
+        if (grupo.length > 1) {
+          const mitad = Math.ceil(grupo.length / 2);
+          cola.unshift(grupo.slice(0, mitad), grupo.slice(mitad));
+          modoPartes = true;
+        } else {
+          sueltos.push(grupo[0]); // un solo archivo que no entra en un zip
+        }
+        continue;
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || `Error ${res.status}`);
+      }
+
+      faltantes += Number(res.headers.get('x-archivos-faltantes') || 0);
+      const blob = await res.blob();
+      parte++;
+      bajarBlob(blob, modoPartes ? `pedido-${trabajoId}-parte-${parte}.zip` : `pedido-${trabajoId}.zip`);
+      archivosBajados += grupo.length;
+      if (cola.length) await new Promise((r) => setTimeout(r, 600)); // el navegador agrupa mejor las descargas seguidas
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `pedido-${trabajoId}.zip`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+
+    // Archivos demasiado pesados para un zip: se bajan sueltos (el servidor los manda como adjunto).
+    for (const key of sueltos) {
+      const a = document.createElement('a');
+      a.href = urlArchivo(trabajoId, key, true);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      archivosBajados++;
+      await new Promise((r) => setTimeout(r, 600));
+    }
+
+    const avisos = [];
+    if (faltantes > 0) avisos.push(`${faltantes} archivo(s) no se encontraron en el bucket y no están en el zip.`);
+    if (sueltos.length > 0) avisos.push(`${sueltos.length} archivo(s) pesan demasiado para un zip y se descargaron sueltos.`);
+    if (parte > 1) avisos.push(`El pedido se bajó en ${parte} archivos .zip. Si el navegador lo pide, permití las descargas múltiples.`);
+    if (avisos.length) alert(avisos.join('\n'));
   } catch (e) {
-    alert(`No se pudo generar el .zip: ${e.message}`);
+    const detalle = archivosBajados > 0 ? `\n(Se alcanzaron a bajar ${archivosBajados} de ${keys.length} archivos.)` : '';
+    alert(`No se pudo generar el .zip: ${e.message}${detalle}`);
   } finally {
     boton.disabled = false;
     boton.textContent = textoOriginal;

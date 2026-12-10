@@ -21,10 +21,25 @@ export async function readJson(request) {
 }
 
 // Valida que una r2_key pertenezca efectivamente a un trabajo dado, para
-// evitar que alguien pida un key arbitrario (incluyendo algo bajo staging/).
-export function keyPerteneceATrabajo(key, trabajoId) {
+// evitar que alguien pida un key arbitrario.
+//
+// Dos formatos válidos:
+//  - trabajos/{id}/…  : pedidos anteriores al cambio de "subidas directas" (y manuales viejos).
+//  - subidas/{sesion}/… : pedidos nuevos. La key NO contiene el id del pedido, así que se
+//    valida contra la configuración del propio pedido: tiene que figurar en
+//    configuracion.archivos[].r2_key. Hay que pasar `configuracion` (objeto o el JSON tal
+//    cual está en la columna); sin ese tercer parámetro solo vale el formato viejo.
+export function keyPerteneceATrabajo(key, trabajoId, configuracion = null) {
   if (typeof key !== 'string') return false;
-  return key.startsWith(`trabajos/${trabajoId}/`);
+  if (key.startsWith(`trabajos/${trabajoId}/`)) return true;
+  if (!key.startsWith('subidas/') || configuracion == null) return false;
+
+  let cfg = configuracion;
+  if (typeof cfg === 'string') {
+    try { cfg = JSON.parse(cfg); } catch { return false; }
+  }
+  const archivos = cfg && Array.isArray(cfg.archivos) ? cfg.archivos : [];
+  return archivos.some(a => a && a.r2_key === key);
 }
 
 export function sanitizeForHeader(nombre) {

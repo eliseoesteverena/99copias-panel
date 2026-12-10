@@ -8,6 +8,11 @@ import { errorJson, readJson, keyPerteneceATrabajo } from '../lib/utils.js';
 // librería externa: el build de Cloudflare Pages vía dashboard/Git no corre
 // `npm install` antes de bundlear las Functions, así que cualquier
 // dependencia de npm rompe el deploy con "Could not resolve".
+// El zip se arma en memoria del Worker (128 MB): los buffers de los archivos + una copia con el
+// zip armado. Pasado este tope el Worker se queda sin memoria y falla con un error genérico;
+// mejor cortar antes con un mensaje claro (la UI debería pedir el pedido en grupos más chicos).
+const MAX_BYTES_ZIP = 50 * 1024 * 1024;
+
 export async function onRequestPost({ request, env }) {
   const body = await readJson(request);
   const trabajoId = body?.trabajo_id;
@@ -19,8 +24,16 @@ export async function onRequestPost({ request, env }) {
   if (keys.length > 100) {
     return errorJson('Demasiados archivos para un solo zip (máx. 100)', 400);
   }
+  // Pedidos nuevos: las keys son subidas/{sesion}/… y se validan contra la configuración del pedido.
+  let configuracion = null;
+  if (keys.some(k => typeof k === 'string' && k.startsWith('subidas/'))) {
+    const id = Number(trabajoId);
+    if (!Number.isInteger(id)) return errorJson('trabajo_id inválido', 400);
+    const fila = await env.DB.prepare('SELECT configuracion FROM trabajos WHERE id = ?').bind(id).first();
+    configuracion = fila ? fila.configuracion : null;
+  }
   for (const key of keys) {
-    if (!keyPerteneceATrabajo(key, trabajoId)) {
+    if (!keyPerteneceATrabajo(key, trabajoId, configuracion)) {
       return errorJson(`Key inválida para este pedido: ${key}`, 403);
     }
   }
@@ -28,6 +41,7 @@ export async function onRequestPost({ request, env }) {
   try {
     const archivosZip = {};
     const usados = new Set();
+    let totalBytes = 0;
 
     for (const key of keys) {
       const objeto = await env.BUCKET.get(key);
@@ -36,8 +50,16 @@ export async function onRequestPost({ request, env }) {
         // y avisamos al final vía header.
         continue;
       }
+      totalBytes += objeto.size || 0;
+      if (totalBytes > MAX_BYTES_ZIP) {
+        return errorJson(
+          `Los archivos pedidos pesan más de ${MAX_BYTES_ZIP / (1024 * 1024)} MB: pedí menos archivos por zip (o descargalos de a uno).`,
+          413
+        );
+      }
       const buffer = new Uint8Array(await objeto.arrayBuffer());
-      let nombre = key.split('/').pop();
+      // Las keys nuevas son {ts}-{rand}-{nombre}: se saca el prefijo para que el zip muestre el nombre real.
+      let nombre = key.split('/').pop().replace(/^\d{10,}-[0-9a-f]{8}-/, '');
       // Evita colisiones de nombre dentro del zip
       let nombreFinal = nombre;
       let i = 2;
