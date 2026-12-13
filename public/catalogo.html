@@ -8,6 +8,7 @@
 <script src="/auth.config.js"></script>
 <script src="/js/auth.js"></script>
 <link rel="stylesheet" href="/css/style.css">
+<link rel="stylesheet" href="/css/escalas.css">
 <link rel="manifest" href="/manifest.json">
 <meta name="theme-color" content="#2453d9">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -187,6 +188,10 @@
       <div class="campo">
         <label for="p-precio">Precio</label>
         <input type="number" id="p-precio" step="0.01" min="0" required>
+        <p id="p-precio-escalas-hint" class="campo-ayuda oculto">
+          Este producto tiene <strong>escalas de precio</strong>: este valor es el del primer tramo y se
+          edita desde el botón “Escalas” de la tabla.
+        </p>
       </div>
       <div class="campo">
         <label for="p-paginas-minimas">Mínimo de páginas seleccionadas (vacío = sin mínimo)</label>
@@ -253,6 +258,42 @@
       <div class="modal-acciones">
         <button type="button" data-cerrar="modal-regla-fondo">Cancelar</button>
         <button type="submit" class="primario">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Escalas de precio por cantidad (solo productos primarios) -->
+<div class="modal-fondo oculto" id="modal-escalas-fondo">
+  <div class="modal modal-escalas">
+    <h2 id="modal-escalas-titulo">Escalas de precio</h2>
+    <form id="form-escalas">
+      <p class="campo-ayuda" id="escalas-producto"></p>
+      <p class="campo-ayuda" style="margin-bottom: var(--sp-4)">
+        Se cobra <strong>todo</strong> el producto al precio del tramo que corresponde a la cantidad
+        <strong>total del pedido</strong> (sumando todos sus archivos); no es acumulativo. Cada tramo termina
+        donde empieza el siguiente y el último no tiene tope. Solo afecta a los pedidos nuevos.
+      </p>
+      <div class="escalas-cab">
+        <span>Desde (<span id="escalas-unidad">unidades</span>)</span>
+        <span>Hasta</span>
+        <span>Precio c/u</span>
+        <span></span>
+      </div>
+      <div id="escalas-filas"></div>
+      <button type="button" class="chico" id="btn-escala-agregar">＋ Agregar tramo</button>
+      <div id="escalas-notas"></div>
+      <div class="escalas-prueba">
+        <label for="escalas-prueba" style="margin:0">Probar una cantidad</label>
+        <input type="number" id="escalas-prueba" min="1" step="1" inputmode="numeric" placeholder="ej: 120">
+        <span class="escalas-prueba-res" id="escalas-prueba-res"></span>
+      </div>
+      <div id="modal-escalas-error" class="mensaje error oculto"></div>
+      <div id="modal-escalas-ok" class="mensaje ok oculto"></div>
+      <div class="modal-acciones">
+        <button type="button" class="peligro escalas-quitar oculto" id="btn-escalas-quitar">Quitar escalas</button>
+        <button type="button" data-cerrar="modal-escalas-fondo">Cerrar</button>
+        <button type="submit" class="primario" id="btn-escalas-guardar">Guardar</button>
       </div>
     </form>
   </div>

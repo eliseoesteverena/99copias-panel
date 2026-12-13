@@ -1,0 +1,61 @@
+/* Escalas de precio por cantidad — modal del catálogo (catalogo.html).
+   Usa las variables y componentes de style.css; solo agrega lo propio de este modal. */
+
+.modal.modal-escalas { width: 560px; }
+
+.escalas-cab,
+.escalas-fila {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 36px;
+  gap: var(--sp-2);
+  align-items: center;
+}
+
+.escalas-cab { margin-bottom: var(--sp-2); }
+.escalas-cab span { font-size: 12px; color: var(--ink-500); font-weight: 500; }
+
+.escalas-fila { margin-bottom: var(--sp-2); }
+.escalas-fila input[type="number"] { width: 100%; min-width: 0; }
+.escalas-fila input[readonly] { background: var(--paper); color: var(--ink-500); }
+
+.escalas-hasta {
+  font-size: 14px;
+  color: var(--ink-500);
+  padding: 0 var(--sp-1);
+  white-space: nowrap;
+}
+
+.escalas-fila button.quitar { padding: 6px 0; width: 36px; }
+
+#btn-escala-agregar { margin: var(--sp-1) 0 var(--sp-3); }
+
+.escalas-nota {
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper);
+  margin: 0 0 var(--sp-3);
+}
+.escalas-nota.aviso { color: var(--warn); background: var(--warn-soft); border-color: #ecd9b8; }
+.escalas-nota p { margin: 0 0 var(--sp-1); color: inherit; }
+.escalas-nota p:last-child { margin-bottom: 0; }
+
+.escalas-prueba {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-2);
+}
+.escalas-prueba input[type="number"] { width: 110px; }
+.escalas-prueba-res { font-size: 13.5px; color: var(--ink-900); }
+
+.modal-acciones .escalas-quitar { margin-right: auto; }
+
+@media (max-width: 640px) {
+  .escalas-cab,
+  .escalas-fila { gap: var(--sp-1); grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr) 34px; }
+  .escalas-fila button.quitar { width: 34px; }
+}

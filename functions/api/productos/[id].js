@@ -1,4 +1,5 @@
 import { json, errorJson, readJson } from '../lib/utils.js';
+import { contarEscalas, borrarEscalasDe } from '../lib/escalas-precio.js';
 
 const JERARQUIAS_VALIDAS = ['primario', 'secundario', 'terciario'];
 
@@ -9,6 +10,9 @@ const JERARQUIAS_VALIDAS = ['primario', 'secundario', 'terciario'];
 // en el body y difiere del actual, se rechaza.
 // Nota: editar precio acá NO reescribe pedidos ya creados (el total y los
 // items de trabajos existentes quedan congelados como comprobante).
+// Escalas de precio por cantidad: si el producto tiene escalas, `precio` es el espejo del primer
+// tramo y NO se edita acá (se edita en "Escalas", ver productos/[id]/escalas.js); tampoco se puede
+// sacar de "primario" mientras las tenga.
 export async function onRequestPut({ params, request, env }) {
   const id = params.id;
   const body = await readJson(request);
@@ -52,6 +56,16 @@ export async function onRequestPut({ params, request, env }) {
     body.habilitado === undefined ? actual.habilitado : body.habilitado ? 1 : 0;
 
   try {
+    const tramos = await contarEscalas(env.DB, actual.id);
+    if (tramos > 0) {
+      if (jerarquia !== 'primario') {
+        return errorJson('Este producto tiene escalas de precio: quitalas antes de cambiar su jerarquía.', 400);
+      }
+      if (body.precio !== undefined && Number(body.precio) !== actual.precio) {
+        return errorJson('Este producto tiene escalas de precio: el precio se edita desde "Escalas" (es el del primer tramo).', 400);
+      }
+    }
+
     if (categoriaId) {
       const categoria = await env.DB.prepare('SELECT id FROM categorias WHERE id = ?')
         .bind(categoriaId)
@@ -117,6 +131,7 @@ export async function onRequestDelete({ params, env }) {
       });
     }
 
+    await borrarEscalasDe(env.DB, id);
     await env.DB.prepare('DELETE FROM productos WHERE id = ?').bind(id).run();
     return json({ ok: true, id: Number(id), accion: 'eliminado' });
   } catch (e) {

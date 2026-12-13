@@ -1,4 +1,5 @@
 import { json, errorJson, readJson } from '../lib/utils.js';
+import { esErrorSinTabla } from '../lib/escalas-precio.js';
 
 const JERARQUIAS_VALIDAS = ['primario', 'secundario', 'terciario'];
 
@@ -9,22 +10,31 @@ export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const categoriaId = url.searchParams.get('categoria_id');
 
-  let sql = `
+  // `escalas_count`: cuántos tramos de precio por cantidad tiene el producto (0 = precio simple).
+  const armarSql = (conEscalas) => {
+    let sql = `
     SELECT p.id, p.codigo, p.descripcion, p.unidad_medida, p.precio, p.habilitado,
            p.jerarquia, p.paginas_minimas, p.categoria_id, p.creado_en,
+           ${conEscalas ? '(SELECT COUNT(*) FROM productos_escalas e WHERE e.producto_id = p.id)' : '0'} AS escalas_count,
            c.nombre as categoria_nombre, c.codigo as categoria_codigo
     FROM productos p
     LEFT JOIN categorias c ON c.id = p.categoria_id
   `;
-  const params = [];
-  if (categoriaId) {
-    sql += ' WHERE p.categoria_id = ?';
-    params.push(categoriaId);
-  }
-  sql += ' ORDER BY p.jerarquia, p.descripcion';
+    if (categoriaId) sql += ' WHERE p.categoria_id = ?';
+    sql += ' ORDER BY p.jerarquia, p.descripcion';
+    return sql;
+  };
+  const params = categoriaId ? [categoriaId] : [];
 
   try {
-    const { results } = await env.DB.prepare(sql).bind(...params).all();
+    let results;
+    try {
+      ({ results } = await env.DB.prepare(armarSql(true)).bind(...params).all());
+    } catch (e) {
+      // Migración de escalas todavía sin correr: el catálogo sigue funcionando sin ellas.
+      if (!esErrorSinTabla(e)) throw e;
+      ({ results } = await env.DB.prepare(armarSql(false)).bind(...params).all());
+    }
     return json({ productos: results });
   } catch (e) {
     return errorJson(`Error consultando productos: ${e.message}`, 500);

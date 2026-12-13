@@ -1,4 +1,4 @@
-// Reporte de ventas. Los controles de fecha son globales; cambiar de "vista"
+// Reporte de ventas (lo cobrado). Los controles de fecha son globales; cambiar de "vista"
 // solo cambia qué se consulta (ventas totales / por producto) sobre el mismo rango.
 const estado = { rango: 'actual', vista: 'total', desde: '', hasta: '' };
 let pedidoEnCurso = 0;
@@ -79,20 +79,20 @@ function tablaSimple(titulo, filas, etiquetas, vacio) {
 
 function htmlTotal(d) {
   const r = d.resumen;
-  if (!r.pedidos) return '<div class="seccion"><p class="vacio">No hay ventas pagadas en este período.</p></div>';
+  if (!r.pedidos) return '<div class="seccion"><p class="vacio">No hay cobros en este período.</p></div>';
   const max = Math.max(...d.por_dia.map((x) => x.total));
   const barras = d.por_dia
     .map((x) => `<div class="rep-barra" style="height:${Math.max(2, (x.total / max) * 100)}%" title="${fmtFecha(x.dia)} · ${fmtMoneda(x.total)} · ${x.pedidos} pedido(s)"></div>`)
     .join('');
   return `
     <div class="rep-tarjetas">
-      ${tarjeta('Total facturado', fmtMoneda(r.total), 'incluye envío')}
+      ${tarjeta('Total cobrado', fmtMoneda(r.total), 'incluye envío')}
       ${tarjeta('Pedidos', fmtN(r.pedidos))}
       ${tarjeta('Ticket promedio', fmtMoneda(r.ticket))}
       ${tarjeta('Envíos cobrados', fmtMoneda(r.envio))}
     </div>
     <section class="seccion">
-      <div class="seccion-header"><h2>Ventas por día</h2></div>
+      <div class="seccion-header"><h2>Cobrado por día</h2></div>
       <div class="rep-barras">${barras}</div>
       <div class="rep-eje"><span>${fmtFecha(d.por_dia[0].dia)}</span><span>${fmtFecha(d.por_dia[d.por_dia.length - 1].dia)}</span></div>
     </section>
@@ -108,7 +108,7 @@ function nombreProducto(r) {
 
 function htmlProductos(d) {
   const c = d.conciliacion;
-  if (!c.pedidos) return '<div class="seccion"><p class="vacio">No hay ventas pagadas en este período.</p></div>';
+  if (!c.pedidos) return '<div class="seccion"><p class="vacio">No hay cobros en este período.</p></div>';
   const filasP = d.primarios.map((r) => `<tr><td>${nombreProducto(r)}</td><td class="rep-oc">${escapeHtml(r.categoria || '—')}</td>
       <td class="num rep-oc">${fmtN(r.pedidos)}</td><td class="num">${fmtN(r.copias)}</td><td class="num">${fmtN(r.carillas)}</td><td class="num">${fmtMoneda(r.facturado)}</td></tr>`).join('');
   const filasA = d.acabados.map((r) => `<tr><td>${nombreProducto(r)}</td>
@@ -119,22 +119,22 @@ function htmlProductos(d) {
       <div class="seccion-header"><h2>Impresión / productos</h2></div>
       <p class="seccion-nota">Carillas = hojas físicas × copias. En fotos, las carillas son las copias de cada foto.</p>
       <div class="tabla-wrap"><table>
-        <thead><tr><th>Producto</th><th class="rep-oc">Categoría</th><th class="num rep-oc">Pedidos</th><th class="num">Copias</th><th class="num">Carillas</th><th class="num">Facturado</th></tr></thead>
+        <thead><tr><th>Producto</th><th class="rep-oc">Categoría</th><th class="num rep-oc">Pedidos</th><th class="num">Copias</th><th class="num">Carillas</th><th class="num">Importe</th></tr></thead>
         <tbody>${filasP || '<tr><td colspan="6" class="vacio">Sin datos</td></tr>'}</tbody></table></div>
     </section>
     <section class="seccion">
       <div class="seccion-header"><h2>Acabados</h2></div>
       <div class="tabla-wrap"><table>
-        <thead><tr><th>Acabado</th><th class="num rep-oc">Pedidos</th><th class="num">Unidades</th><th class="num">Facturado</th></tr></thead>
+        <thead><tr><th>Acabado</th><th class="num rep-oc">Pedidos</th><th class="num">Unidades</th><th class="num">Importe</th></tr></thead>
         <tbody>${filasA || '<tr><td colspan="4" class="vacio">Sin datos</td></tr>'}</tbody></table></div>
     </section>
     <section class="seccion">
-      <div class="seccion-header"><h2>Conciliación con ventas totales</h2></div>
+      <div class="seccion-header"><h2>Conciliación con el total cobrado</h2></div>
       <div class="tabla-wrap"><table><tbody>
         <tr><td>Productos + acabados</td><td class="num">${fmtMoneda(c.items)}</td></tr>
         <tr class="rep-sub"><td>Envíos cobrados</td><td class="num">${fmtMoneda(c.envio)}</td></tr>
         <tr class="rep-sub"><td>Ajustes de precio (precio acordado ≠ calculado)</td><td class="num">${fmtMoneda(ajuste)}</td></tr>
-        <tr class="rep-total"><td>Total (${fmtN(c.pedidos)} pedidos)</td><td class="num">${fmtMoneda(c.total)}</td></tr>
+        <tr class="rep-total"><td>Total cobrado (${fmtN(c.pedidos)} pedidos)</td><td class="num">${fmtMoneda(c.total)}</td></tr>
       </tbody></table></div>
     </section>`;
 }

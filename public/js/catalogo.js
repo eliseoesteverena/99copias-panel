@@ -15,6 +15,14 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('filtro-categoria-productos').addEventListener('change', renderProductos);
   document.getElementById('p-jerarquia').addEventListener('change', actualizarHintCategoriaProducto);
 
+  // --- escalas de precio por cantidad ---
+  document.getElementById('form-escalas').addEventListener('submit', guardarEscalasProducto);
+  document.getElementById('btn-escala-agregar').addEventListener('click', agregarTramoEscala);
+  document.getElementById('btn-escalas-quitar').addEventListener('click', quitarEscalasProducto);
+  document.getElementById('escalas-filas').addEventListener('input', alEditarEscalas);
+  document.getElementById('escalas-filas').addEventListener('click', alClickEscalas);
+  document.getElementById('escalas-prueba').addEventListener('input', actualizarEscalasDerivados);
+
   // --- reglas de producción ---
   document.getElementById('btn-nueva-regla').addEventListener('click', () => abrirModalRegla(null));
   document.getElementById('form-regla').addEventListener('submit', guardarRegla);
@@ -192,10 +200,11 @@ function renderProductos() {
       <td>${p.categoria_nombre ? escapeHtml(p.categoria_nombre) : '<span class="nota-inline">Transversal</span>'}</td>
       <td>${escapeHtml(p.unidad_medida)}</td>
       <td>${JERARQUIA_LABEL[p.jerarquia] || p.jerarquia}</td>
-      <td class="num">${fmtMoneda(p.precio)}</td>
+      <td class="num">${fmtMoneda(p.precio)}${p.escalas_count > 0 ? ` <span class="badge badge-info" title="Precio por cantidad: ${p.escalas_count} tramos">${p.escalas_count} tramos</span>` : ''}</td>
       <td>${p.paginas_minimas ?? '—'}</td>
       <td><span class="badge ${p.habilitado ? 'badge-pagado' : 'badge-no-pagado'}">${p.habilitado ? 'Habilitado' : 'Deshabilitado'}</span></td>
       <td class="acciones-col">
+        ${p.jerarquia === 'primario' ? `<button class="chico" data-escalas-producto="${p.id}">Escalas</button>` : ''}
         <button class="chico" data-editar-producto="${p.id}">Editar</button>
         <button class="chico peligro" data-borrar-producto="${p.id}">Borrar</button>
       </td>
@@ -208,6 +217,9 @@ function renderProductos() {
   );
   tbody.querySelectorAll('[data-borrar-producto]').forEach((btn) =>
     btn.addEventListener('click', () => borrarProducto(Number(btn.dataset.borrarProducto)))
+  );
+  tbody.querySelectorAll('[data-escalas-producto]').forEach((btn) =>
+    btn.addEventListener('click', () => abrirModalEscalas(Number(btn.dataset.escalasProducto)))
   );
 }
 
@@ -230,6 +242,10 @@ function abrirModalProducto(id) {
   document.getElementById('p-jerarquia').value = producto ? producto.jerarquia : 'secundario';
   document.getElementById('p-categoria').value = producto && producto.categoria_id ? producto.categoria_id : '';
   document.getElementById('p-precio').value = producto ? producto.precio : '';
+  // Con escalas, el precio es el del primer tramo: se edita desde "Escalas", no acá.
+  const conEscalas = !!(producto && producto.escalas_count > 0);
+  document.getElementById('p-precio').readOnly = conEscalas;
+  document.getElementById('p-precio-escalas-hint').classList.toggle('oculto', !conEscalas);
   document.getElementById('p-paginas-minimas').value =
     producto && producto.paginas_minimas !== null && producto.paginas_minimas !== undefined
       ? producto.paginas_minimas
@@ -281,6 +297,218 @@ async function borrarProducto(id) {
     await cargarProductos();
   } catch (e) {
     alert(`No se pudo borrar: ${e.message}`);
+  }
+}
+
+// =========================================================
+// ESCALAS DE PRECIO POR CANTIDAD (solo productos primarios)
+// Cada fila es un tramo "desde N en adelante"; el "hasta" se calcula solo (desde del siguiente − 1)
+// y el último tramo es siempre abierto. La validación real está en el servidor
+// (functions/api/lib/escalas-precio.js); acá solo se ayuda a cargar y se muestra una vista previa.
+// =========================================================
+let escalasEstado = null; // { productoId, unidad, tieneEscalas, filas: [{ desde, precio }] } (valores como texto)
+
+function enteroOVacio(v) {
+  const t = String(v ?? '').trim();
+  return /^\d+$/.test(t) ? Number(t) : null;
+}
+
+async function abrirModalEscalas(id) {
+  const p = productosCache.find((x) => x.id === id);
+  if (!p) return;
+  let escalas = [];
+  try {
+    const data = await api.get(`/api/productos/${id}/escalas`);
+    escalas = (data && data.escalas) || [];
+  } catch (e) {
+    alert(`No se pudieron leer las escalas: ${e.message}`);
+    return;
+  }
+  escalasEstado = {
+    productoId: id,
+    unidad: p.unidad_medida || 'unidades',
+    tieneEscalas: escalas.length > 0,
+    filas: escalas.length
+      ? escalas.map((e) => ({ desde: String(e.desde), precio: String(e.precio) }))
+      : [{ desde: '1', precio: String(p.precio) }, { desde: '', precio: '' }],
+  };
+  document.getElementById('escalas-producto').textContent = `${p.descripcion} (${p.codigo})`;
+  document.getElementById('escalas-unidad').textContent = escalasEstado.unidad;
+  document.getElementById('escalas-prueba').value = '';
+  document.getElementById('modal-escalas-error').className = 'mensaje error oculto';
+  document.getElementById('modal-escalas-ok').className = 'mensaje ok oculto';
+  document.getElementById('btn-escalas-quitar').classList.toggle('oculto', !escalasEstado.tieneEscalas);
+  renderEscalasFilas();
+  actualizarEscalasDerivados();
+  document.getElementById('modal-escalas-fondo').classList.remove('oculto');
+}
+
+function renderEscalasFilas() {
+  const filas = escalasEstado.filas;
+  document.getElementById('escalas-filas').innerHTML = filas
+    .map(
+      (f, i) => `
+    <div class="escalas-fila">
+      <input type="number" min="1" step="1" inputmode="numeric" data-i="${i}" data-campo="desde"
+             value="${escapeHtml(f.desde)}" ${i === 0 ? 'readonly' : ''} aria-label="Desde, tramo ${i + 1}">
+      <span class="escalas-hasta" data-hasta="${i}"></span>
+      <input type="number" min="1" step="1" inputmode="numeric" data-i="${i}" data-campo="precio"
+             value="${escapeHtml(f.precio)}" aria-label="Precio, tramo ${i + 1}">
+      <button type="button" class="chico peligro quitar" data-quitar="${i}" aria-label="Quitar tramo ${i + 1}"
+              ${i === 0 || filas.length <= 2 ? 'disabled' : ''}>✕</button>
+    </div>`
+    )
+    .join('');
+}
+
+// Ordena por "desde" (las filas sin número válido quedan al final).
+function ordenarFilasEscalas() {
+  escalasEstado.filas.sort((a, b) => {
+    const da = enteroOVacio(a.desde);
+    const db = enteroOVacio(b.desde);
+    if (da === null && db === null) return 0;
+    if (da === null) return 1;
+    if (db === null) return -1;
+    return da - db;
+  });
+}
+
+function agregarTramoEscala() {
+  ordenarFilasEscalas();
+  const ultimo = escalasEstado.filas[escalasEstado.filas.length - 1];
+  const d = enteroOVacio(ultimo && ultimo.desde);
+  escalasEstado.filas.push({ desde: '', precio: '' });
+  renderEscalasFilas();
+  actualizarEscalasDerivados();
+  const nuevo = document.querySelector(`#escalas-filas input[data-i="${escalasEstado.filas.length - 1}"][data-campo="desde"]`);
+  if (nuevo) {
+    if (d !== null) nuevo.placeholder = `más de ${d}`;
+    nuevo.focus();
+  }
+}
+
+function alEditarEscalas(e) {
+  const input = e.target;
+  if (!input.dataset || input.dataset.campo === undefined) return;
+  escalasEstado.filas[Number(input.dataset.i)][input.dataset.campo] = input.value;
+  actualizarEscalasDerivados();
+}
+
+function alClickEscalas(e) {
+  const btn = e.target.closest('[data-quitar]');
+  if (!btn || btn.disabled) return;
+  escalasEstado.filas.splice(Number(btn.dataset.quitar), 1);
+  renderEscalasFilas();
+  actualizarEscalasDerivados();
+}
+
+// Recalcula todo lo que depende de lo tipeado: "hasta" de cada fila, avisos y la prueba de cantidad.
+function actualizarEscalasDerivados() {
+  if (!escalasEstado) return;
+  const unidad = escalasEstado.unidad;
+  const filas = escalasEstado.filas.map((f, i) => ({ i, desde: enteroOVacio(f.desde), precio: enteroOVacio(f.precio) }));
+  const desdes = filas.filter((f) => f.desde !== null).map((f) => f.desde);
+
+  // "Hasta" de cada fila = (menor "desde" mayor al suyo) − 1; sin siguiente = en adelante.
+  filas.forEach((f) => {
+    const celda = document.querySelector(`#escalas-filas [data-hasta="${f.i}"]`);
+    if (!celda) return;
+    if (f.desde === null) { celda.textContent = '—'; return; }
+    const mayores = desdes.filter((d) => d > f.desde);
+    celda.textContent = mayores.length ? String(Math.min(...mayores) - 1) : 'en adelante';
+  });
+
+  // Filas completas, ordenadas (para avisos y prueba).
+  const validas = filas
+    .filter((f) => f.desde !== null && f.precio !== null && f.precio > 0)
+    .sort((a, b) => a.desde - b.desde);
+
+  const lineas = [];
+  const avisos = [];
+  for (let k = 0; k + 1 < validas.length; k++) {
+    const a = validas[k];
+    const b = validas[k + 1];
+    if (b.desde === a.desde) continue;
+    if (b.precio >= a.precio) {
+      avisos.push(`El tramo desde ${b.desde} cuesta ${fmtMoneda(b.precio)}, igual o más que el anterior (${fmtMoneda(a.precio)}).`);
+    }
+    const tope = b.desde - 1;
+    const totalTope = tope * a.precio;
+    const totalSiguiente = b.desde * b.precio;
+    if (totalSiguiente < totalTope) {
+      lineas.push(`Con ${tope} ${unidad} se paga ${fmtMoneda(totalTope)} y con ${b.desde} se paga ${fmtMoneda(totalSiguiente)}.`);
+    }
+  }
+  const notas = document.getElementById('escalas-notas');
+  let html = '';
+  if (avisos.length) html += `<div class="escalas-nota aviso">${avisos.map((t) => `<p>${escapeHtml(t)}</p>`).join('')}</div>`;
+  if (lineas.length) {
+    html += `<div class="escalas-nota"><p><strong>Ojo:</strong> como todo se cobra al precio del tramo, en el límite de un tramo pedir más sale más barato.</p>${lineas.map((t) => `<p>${escapeHtml(t)}</p>`).join('')}</div>`;
+  }
+  notas.innerHTML = html;
+
+  // Prueba de cantidad
+  const res = document.getElementById('escalas-prueba-res');
+  const cant = enteroOVacio(document.getElementById('escalas-prueba').value);
+  if (cant === null || cant < 1 || !validas.length) { res.textContent = ''; return; }
+  let tramo = null;
+  validas.forEach((f) => { if (f.desde <= cant) tramo = f; });
+  res.textContent = tramo
+    ? `${cant} × ${fmtMoneda(tramo.precio)} = ${fmtMoneda(cant * tramo.precio)} (tramo desde ${tramo.desde})`
+    : 'Sin tramo para esa cantidad.';
+}
+
+async function guardarEscalasProducto(e) {
+  e.preventDefault();
+  const errorBox = document.getElementById('modal-escalas-error');
+  const okBox = document.getElementById('modal-escalas-ok');
+  const btn = document.getElementById('btn-escalas-guardar');
+  errorBox.className = 'mensaje error oculto';
+  okBox.className = 'mensaje ok oculto';
+
+  ordenarFilasEscalas();
+  renderEscalasFilas();
+  actualizarEscalasDerivados();
+
+  // Las filas totalmente vacías (tramo agregado y no completado) se ignoran.
+  const escalas = escalasEstado.filas
+    .map((f) => ({ desde: String(f.desde).trim(), precio: String(f.precio).trim() }))
+    .filter((f) => f.desde !== '' || f.precio !== '');
+
+  btn.disabled = true;
+  try {
+    const res = await api.put(`/api/productos/${escalasEstado.productoId}/escalas`, { escalas });
+    await cargarProductos();
+    const avisos = (res && res.advertencias) || [];
+    if (avisos.length) {
+      escalasEstado.tieneEscalas = true;
+      document.getElementById('btn-escalas-quitar').classList.remove('oculto');
+      okBox.innerHTML = `Guardado. Revisá: ${avisos.map((t) => escapeHtml(t)).join(' ')}`;
+      okBox.className = 'mensaje ok';
+    } else {
+      cerrarModal('modal-escalas-fondo');
+    }
+  } catch (e2) {
+    errorBox.textContent = e2.message;
+    errorBox.className = 'mensaje error';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function quitarEscalasProducto() {
+  if (!escalasEstado) return;
+  const p = productosCache.find((x) => x.id === escalasEstado.productoId);
+  if (!confirm(`¿Quitar las escalas de "${p ? p.descripcion : 'este producto'}"? Vuelve a cobrarse con un precio único (el del primer tramo, que después podés editar). No cambia los pedidos ya creados.`)) return;
+  const errorBox = document.getElementById('modal-escalas-error');
+  errorBox.className = 'mensaje error oculto';
+  try {
+    await api.put(`/api/productos/${escalasEstado.productoId}/escalas`, { escalas: [] });
+    cerrarModal('modal-escalas-fondo');
+    await cargarProductos();
+  } catch (e) {
+    errorBox.textContent = e.message;
+    errorBox.className = 'mensaje error';
   }
 }
 
