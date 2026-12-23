@@ -11,11 +11,15 @@ export async function onRequestGet({ request, env }) {
   const categoriaId = url.searchParams.get('categoria_id');
 
   // `escalas_count`: cuántos tramos de precio por cantidad tiene el producto (0 = precio simple).
-  const armarSql = (conEscalas) => {
+  // `precio_doble` y `escalas_doble_count`: precio fijo por hoja de doble faz y tramos de doble faz.
+  // nivel 2 = con escalas y con doble faz; 1 = solo escalas (migración de faz sin correr); 0 = ninguna.
+  const armarSql = (nivel) => {
     let sql = `
     SELECT p.id, p.codigo, p.descripcion, p.unidad_medida, p.precio, p.habilitado,
            p.jerarquia, p.paginas_minimas, p.categoria_id, p.creado_en,
-           ${conEscalas ? '(SELECT COUNT(*) FROM productos_escalas e WHERE e.producto_id = p.id)' : '0'} AS escalas_count,
+           ${nivel >= 2 ? 'p.precio_doble' : 'NULL'} AS precio_doble,
+           ${nivel >= 2 ? '(SELECT COUNT(*) FROM productos_escalas_doble d WHERE d.producto_id = p.id)' : '0'} AS escalas_doble_count,
+           ${nivel >= 1 ? '(SELECT COUNT(*) FROM productos_escalas e WHERE e.producto_id = p.id)' : '0'} AS escalas_count,
            c.nombre as categoria_nombre, c.codigo as categoria_codigo
     FROM productos p
     LEFT JOIN categorias c ON c.id = p.categoria_id
@@ -27,13 +31,15 @@ export async function onRequestGet({ request, env }) {
   const params = categoriaId ? [categoriaId] : [];
 
   try {
+    // Si falta alguna migración (escalas o faz) se prueba con menos columnas: el catálogo sigue funcionando.
     let results;
-    try {
-      ({ results } = await env.DB.prepare(armarSql(true)).bind(...params).all());
-    } catch (e) {
-      // Migración de escalas todavía sin correr: el catálogo sigue funcionando sin ellas.
-      if (!esErrorSinTabla(e)) throw e;
-      ({ results } = await env.DB.prepare(armarSql(false)).bind(...params).all());
+    for (const nivel of [2, 1, 0]) {
+      try {
+        ({ results } = await env.DB.prepare(armarSql(nivel)).bind(...params).all());
+        break;
+      } catch (e) {
+        if (!esErrorSinTabla(e) || nivel === 0) throw e;
+      }
     }
     return json({ productos: results });
   } catch (e) {

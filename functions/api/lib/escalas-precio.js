@@ -1,19 +1,33 @@
-// Escalas de precio por cantidad (tabla `productos_escalas`) — utilidades del Panel.
+// Escalas de precio por cantidad — utilidades del Panel.
 //
 // Modelo: cada fila es un tramo "desde N unidades en adelante" con un precio unitario. El tramo termina
 // donde empieza el siguiente y el último es SIEMPRE abierto (sin tope). Todo el producto se cobra al
 // precio del tramo que corresponde a la cantidad total del pedido (no es acumulativo).
 // Solo productos primarios. El cálculo real vive en el Wizard (functions/api/lib/precio.js).
 //
-// `productos.precio` queda como ESPEJO del precio del primer tramo (lo mantiene guardarEscalas en la
-// misma transacción) para que todo lo que lee `precio` siga mostrando algo coherente. El cobro sale
-// de las escalas, no del espejo.
+// FAZ: hay dos listas por producto.
+//   'simple' → tabla `productos_escalas`        (espejo en `productos.precio`)
+//   'doble'  → tabla `productos_escalas_doble`  (espejo en `productos.precio_doble`)
+// La lista de doble faz está en HOJAS de papel (una hoja doble faz = 2 carillas). Un producto sin ningún precio
+// de doble faz (`precio_doble` NULL y sin tramos) se cobra como siempre, por carilla.
+// El espejo en `productos` es informativo: el cobro sale de las escalas (o, en doble faz sin tramos, de
+// `precio_doble`, que sí es el dato de cobro).
 
 export const MAX_TRAMOS = 20;
 
-const SIN_TABLA = /no such table/i;
+const TABLAS = { simple: 'productos_escalas', doble: 'productos_escalas_doble' };
+const COLUMNAS_ESPEJO = { simple: 'precio', doble: 'precio_doble' };
+export const FAZ_VALIDAS = Object.keys(TABLAS);
+
+// Falta una migración (tabla o columna nueva): el catálogo tiene que seguir funcionando sin ella.
+const SIN_MIGRACION = /no such (table|column)/i;
 export function esErrorSinTabla(err) {
-  return SIN_TABLA.test(String((err && err.message) || err));
+  return SIN_MIGRACION.test(String((err && err.message) || err));
+}
+
+// Normaliza el parámetro `faz` (cualquier cosa distinta de 'doble' es 'simple').
+export function normalizarFaz(v) {
+  return v === 'doble' ? 'doble' : 'simple';
 }
 
 function aNumero(v) {
@@ -70,11 +84,22 @@ export function normalizarEscalas(entrada) {
   return { ok: true, escalas, advertencias };
 }
 
-// Escalas de un producto, ordenadas. Si la tabla no existe todavía (migración sin correr) devuelve [].
-export async function leerEscalas(db, productoId) {
+// Valida un precio fijo por hoja de doble faz. Vacío/null = quitarlo (el producto vuelve a cobrarse por carilla).
+// Devuelve { ok:true, precio: number|null } o { ok:false, error }.
+export function normalizarPrecioDoble(v) {
+  if (v === '' || v === null || v === undefined) return { ok: true, precio: null };
+  const n = aNumero(v);
+  if (!Number.isInteger(n) || n <= 0) {
+    return { ok: false, error: 'El precio por hoja de doble faz debe ser un número entero mayor a 0 (sin decimales).' };
+  }
+  return { ok: true, precio: n };
+}
+
+// Escalas de un producto para una faz, ordenadas. Si la tabla no existe todavía (migración sin correr) devuelve [].
+export async function leerEscalas(db, productoId, faz = 'simple') {
   try {
     const { results } = await db.prepare(
-      `SELECT cantidad_desde AS desde, precio FROM productos_escalas
+      `SELECT cantidad_desde AS desde, precio FROM ${TABLAS[normalizarFaz(faz)]}
         WHERE producto_id = ? ORDER BY cantidad_desde`
     ).bind(productoId).all();
     return results || [];
@@ -84,27 +109,38 @@ export async function leerEscalas(db, productoId) {
   }
 }
 
-// Reemplaza TODAS las escalas del producto en una sola transacción (db.batch) y deja
-// `productos.precio` igual al precio del primer tramo (espejo). Con lista vacía solo borra
-// (el precio queda como estaba, ahora editable de nuevo).
-export async function guardarEscalas(db, productoId, escalas) {
-  const stmts = [db.prepare('DELETE FROM productos_escalas WHERE producto_id = ?').bind(productoId)];
+// Reemplaza TODAS las escalas de la faz en una sola transacción (db.batch) y deja el espejo en `productos`
+// (precio / precio_doble) igual al precio del primer tramo. Con lista vacía solo borra: en simple el precio queda
+// como estaba (editable de nuevo); en doble el `precio_doble` queda como estaba (pasa a ser un precio fijo).
+export async function guardarEscalas(db, productoId, escalas, faz = 'simple') {
+  faz = normalizarFaz(faz);
+  const tabla = TABLAS[faz];
+  const stmts = [db.prepare(`DELETE FROM ${tabla} WHERE producto_id = ?`).bind(productoId)];
   for (const e of escalas) {
     stmts.push(
-      db.prepare('INSERT INTO productos_escalas (producto_id, cantidad_desde, precio) VALUES (?, ?, ?)')
+      db.prepare(`INSERT INTO ${tabla} (producto_id, cantidad_desde, precio) VALUES (?, ?, ?)`)
         .bind(productoId, e.desde, e.precio)
     );
   }
   if (escalas.length) {
-    stmts.push(db.prepare('UPDATE productos SET precio = ? WHERE id = ?').bind(escalas[0].precio, productoId));
+    stmts.push(db.prepare(`UPDATE productos SET ${COLUMNAS_ESPEJO[faz]} = ? WHERE id = ?`).bind(escalas[0].precio, productoId));
   }
   await db.batch(stmts);
 }
 
-// Cantidad de tramos (0 si no tiene o si la tabla no existe todavía).
-export async function contarEscalas(db, productoId) {
+// Deja un precio fijo por hoja de doble faz (sin tramos): borra los tramos de doble faz y fija `precio_doble`.
+// precio = null quita todo el precio de doble faz: el producto vuelve a cobrarse por carilla, como antes.
+export async function guardarPrecioDoble(db, productoId, precio) {
+  await db.batch([
+    db.prepare(`DELETE FROM ${TABLAS.doble} WHERE producto_id = ?`).bind(productoId),
+    db.prepare('UPDATE productos SET precio_doble = ? WHERE id = ?').bind(precio, productoId),
+  ]);
+}
+
+// Cantidad de tramos de una faz (0 si no tiene o si la tabla no existe todavía).
+export async function contarEscalas(db, productoId, faz = 'simple') {
   try {
-    const r = await db.prepare('SELECT COUNT(*) AS n FROM productos_escalas WHERE producto_id = ?').bind(productoId).first();
+    const r = await db.prepare(`SELECT COUNT(*) AS n FROM ${TABLAS[normalizarFaz(faz)]} WHERE producto_id = ?`).bind(productoId).first();
     return (r && r.n) || 0;
   } catch (e) {
     if (esErrorSinTabla(e)) return 0;
@@ -112,12 +148,14 @@ export async function contarEscalas(db, productoId) {
   }
 }
 
-// Borra las escalas de un producto (para usar antes de borrarlo físicamente; ON DELETE CASCADE
-// ya lo hace si D1 aplica la FK, esto es una segunda barrera). Tolera la tabla inexistente.
+// Borra las escalas de un producto, de las dos fases (para usar antes de borrarlo físicamente; ON DELETE CASCADE
+// ya lo hace si D1 aplica la FK, esto es una segunda barrera). Tolera las tablas inexistentes.
 export async function borrarEscalasDe(db, productoId) {
-  try {
-    await db.prepare('DELETE FROM productos_escalas WHERE producto_id = ?').bind(productoId).run();
-  } catch (e) {
-    if (!esErrorSinTabla(e)) throw e;
+  for (const tabla of Object.values(TABLAS)) {
+    try {
+      await db.prepare(`DELETE FROM ${tabla} WHERE producto_id = ?`).bind(productoId).run();
+    } catch (e) {
+      if (!esErrorSinTabla(e)) throw e;
+    }
   }
 }

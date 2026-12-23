@@ -269,10 +269,21 @@
     <h2 id="modal-escalas-titulo">Escalas de precio</h2>
     <form id="form-escalas">
       <p class="campo-ayuda" id="escalas-producto"></p>
+      <div class="escalas-tabs oculto" id="escalas-tabs" role="group" aria-label="Faz">
+        <button type="button" class="chico primario" data-faz="simple" aria-pressed="true">Simple faz</button>
+        <button type="button" class="chico" data-faz="doble" aria-pressed="false">Doble faz</button>
+      </div>
       <p class="campo-ayuda" style="margin-bottom: var(--sp-4)">
         Se cobra <strong>todo</strong> el producto al precio del tramo que corresponde a la cantidad
         <strong>total del pedido</strong> (sumando todos sus archivos); no es acumulativo. Cada tramo termina
         donde empieza el siguiente y el último no tiene tope. Solo afecta a los pedidos nuevos.
+      </p>
+      <p class="campo-ayuda oculto" id="escalas-faz-ayuda" style="margin-bottom: var(--sp-4)">
+        <strong>Doble faz:</strong> los precios son <strong>por hoja de papel</strong> (una hoja doble faz lleva 2 carillas)
+        y las cantidades son hojas doble faz del pedido. Con un solo renglón (desde 1) queda un <strong>precio fijo</strong>;
+        con 2 o más, tramos. Mientras no cargues nada se cobra como hoy (2 × el precio simple, por carilla).
+        Cargar un precio de doble faz pasa también la <strong>simple faz</strong> de este producto a cobrarse por hoja,
+        contando cada faz por separado.
       </p>
       <div class="escalas-cab">
         <span>Desde (<span id="escalas-unidad">unidades</span>)</span>

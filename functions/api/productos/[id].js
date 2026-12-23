@@ -56,11 +56,13 @@ export async function onRequestPut({ params, request, env }) {
     body.habilitado === undefined ? actual.habilitado : body.habilitado ? 1 : 0;
 
   try {
-    const tramos = await contarEscalas(env.DB, actual.id);
+    const tramos = await contarEscalas(env.DB, actual.id, 'simple');
+    const tramosDoble = await contarEscalas(env.DB, actual.id, 'doble');
+    const tienePrecioDoble = actual.precio_doble !== null && actual.precio_doble !== undefined;
+    if ((tramos > 0 || tramosDoble > 0 || tienePrecioDoble) && jerarquia !== 'primario') {
+      return errorJson('Este producto tiene escalas o precios de doble faz: quitalos (desde "Escalas") antes de cambiar su jerarquía.', 400);
+    }
     if (tramos > 0) {
-      if (jerarquia !== 'primario') {
-        return errorJson('Este producto tiene escalas de precio: quitalas antes de cambiar su jerarquía.', 400);
-      }
       if (body.precio !== undefined && Number(body.precio) !== actual.precio) {
         return errorJson('Este producto tiene escalas de precio: el precio se edita desde "Escalas" (es el del primer tramo).', 400);
       }

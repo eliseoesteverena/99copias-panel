@@ -22,6 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('escalas-filas').addEventListener('input', alEditarEscalas);
   document.getElementById('escalas-filas').addEventListener('click', alClickEscalas);
   document.getElementById('escalas-prueba').addEventListener('input', actualizarEscalasDerivados);
+  document.getElementById('escalas-tabs').addEventListener('click', alCambiarFazEscalas);
 
   // --- reglas de producción ---
   document.getElementById('btn-nueva-regla').addEventListener('click', () => abrirModalRegla(null));
@@ -200,7 +201,10 @@ function renderProductos() {
       <td>${p.categoria_nombre ? escapeHtml(p.categoria_nombre) : '<span class="nota-inline">Transversal</span>'}</td>
       <td>${escapeHtml(p.unidad_medida)}</td>
       <td>${JERARQUIA_LABEL[p.jerarquia] || p.jerarquia}</td>
-      <td class="num">${fmtMoneda(p.precio)}${p.escalas_count > 0 ? ` <span class="badge badge-info" title="Precio por cantidad: ${p.escalas_count} tramos">${p.escalas_count} tramos</span>` : ''}</td>
+      <td class="num">${fmtMoneda(p.precio)}${p.escalas_count > 0 ? ` <span class="badge badge-info" title="Precio por cantidad: ${p.escalas_count} tramos">${p.escalas_count} tramos</span>` : ''}${
+        p.escalas_doble_count > 0
+          ? ` <span class="badge badge-info" title="Doble faz, por hoja: ${p.escalas_doble_count} tramos">doble: ${p.escalas_doble_count} tramos</span>`
+          : (p.precio_doble !== null && p.precio_doble !== undefined ? ` <span class="badge badge-info" title="Precio fijo por hoja de doble faz">doble: ${fmtMoneda(p.precio_doble)}/hoja</span>` : '')}</td>
       <td>${p.paginas_minimas ?? '—'}</td>
       <td><span class="badge ${p.habilitado ? 'badge-pagado' : 'badge-no-pagado'}">${p.habilitado ? 'Habilitado' : 'Deshabilitado'}</span></td>
       <td class="acciones-col">
@@ -306,7 +310,10 @@ async function borrarProducto(id) {
 // y el último tramo es siempre abierto. La validación real está en el servidor
 // (functions/api/lib/escalas-precio.js); acá solo se ayuda a cargar y se muestra una vista previa.
 // =========================================================
-let escalasEstado = null; // { productoId, unidad, tieneEscalas, filas: [{ desde, precio }] } (valores como texto)
+// FAZ: hay una lista de tramos por faz. `filas`, `tieneEscalas` y `unidad` apuntan a la de la pestaña activa.
+// Simple = por carilla (por hoja si el producto ya tiene precios de doble faz); doble = por HOJA de papel.
+// En doble faz, un solo renglón (desde 1) se guarda como PRECIO FIJO por hoja; con 2 o más son tramos.
+let escalasEstado = null; // { productoId, unidad, faz, porFaz:{simple,doble}, tieneEscalas, filas:[{desde,precio}], conFaz } (valores como texto)
 
 function enteroOVacio(v) {
   const t = String(v ?? '').trim();
@@ -317,30 +324,74 @@ async function abrirModalEscalas(id) {
   const p = productosCache.find((x) => x.id === id);
   if (!p) return;
   let escalas = [];
+  let escalasDoble = [];
+  let precioDoble = null;
   try {
     const data = await api.get(`/api/productos/${id}/escalas`);
     escalas = (data && data.escalas) || [];
+    escalasDoble = (data && data.escalas_doble) || [];
+    precioDoble = data && data.producto && data.producto.precio_doble !== undefined ? data.producto.precio_doble : null;
   } catch (e) {
     alert(`No se pudieron leer las escalas: ${e.message}`);
     return;
   }
+  const hayDoble = escalasDoble.length > 0 || (precioDoble !== null && precioDoble !== undefined);
+  const mapear = (lista) => lista.map((e) => ({ desde: String(e.desde), precio: String(e.precio) }));
+  // Con "Doble faz" cargada, la simple también se cobra por hoja: la unidad cambia en las dos pestañas.
+  const unidadSimple = hayDoble ? 'hojas' : (p.unidad_medida || 'unidades');
+  const filasDoble = escalasDoble.length
+    ? mapear(escalasDoble)
+    : hayDoble
+      ? [{ desde: '1', precio: String(precioDoble) }]
+      : [{ desde: '1', precio: String(p.precio * 2) }, { desde: '', precio: '' }];
   escalasEstado = {
     productoId: id,
-    unidad: p.unidad_medida || 'unidades',
-    tieneEscalas: escalas.length > 0,
-    filas: escalas.length
-      ? escalas.map((e) => ({ desde: String(e.desde), precio: String(e.precio) }))
-      : [{ desde: '1', precio: String(p.precio) }, { desde: '', precio: '' }],
+    faz: 'simple',
+    conFaz: (p.categoria_codigo || '') !== 'fotos', // las fotos no tienen simple/doble faz
+    porFaz: {
+      simple: {
+        unidad: unidadSimple,
+        tiene: escalas.length > 0,
+        filas: escalas.length ? mapear(escalas) : [{ desde: '1', precio: String(p.precio) }, { desde: '', precio: '' }],
+      },
+      doble: { unidad: 'hojas', tiene: hayDoble, filas: filasDoble, soloPrecioFijo: hayDoble && escalasDoble.length === 0 },
+    },
   };
+  aplicarFazEscalas('simple');
   document.getElementById('escalas-producto').textContent = `${p.descripcion} (${p.codigo})`;
-  document.getElementById('escalas-unidad').textContent = escalasEstado.unidad;
+  document.getElementById('escalas-tabs').classList.toggle('oculto', !escalasEstado.conFaz);
   document.getElementById('escalas-prueba').value = '';
   document.getElementById('modal-escalas-error').className = 'mensaje error oculto';
   document.getElementById('modal-escalas-ok').className = 'mensaje ok oculto';
-  document.getElementById('btn-escalas-quitar').classList.toggle('oculto', !escalasEstado.tieneEscalas);
+  document.getElementById('modal-escalas-fondo').classList.remove('oculto');
+}
+
+// Muestra la lista de una faz: actualiza las referencias activas, la pestaña, los textos y re-dibuja.
+function aplicarFazEscalas(faz) {
+  const e = escalasEstado;
+  e.faz = faz;
+  const lista = e.porFaz[faz];
+  e.filas = lista.filas;
+  e.unidad = lista.unidad;
+  e.tieneEscalas = lista.tiene;
+  document.querySelectorAll('#escalas-tabs button').forEach((b) => {
+    const activa = b.dataset.faz === faz;
+    b.setAttribute('aria-pressed', String(activa));
+    b.classList.toggle('primario', activa);
+  });
+  document.getElementById('escalas-faz-ayuda').classList.toggle('oculto', faz !== 'doble');
+  document.getElementById('escalas-unidad').textContent = e.unidad;
+  const quitar = document.getElementById('btn-escalas-quitar');
+  quitar.textContent = faz === 'doble' ? 'Quitar doble faz' : 'Quitar escalas';
+  quitar.classList.toggle('oculto', !e.tieneEscalas);
   renderEscalasFilas();
   actualizarEscalasDerivados();
-  document.getElementById('modal-escalas-fondo').classList.remove('oculto');
+}
+
+function alCambiarFazEscalas(ev) {
+  const btn = ev.target.closest('button[data-faz]');
+  if (!btn || !escalasEstado || btn.dataset.faz === escalasEstado.faz) return;
+  aplicarFazEscalas(btn.dataset.faz);
 }
 
 function renderEscalasFilas() {
@@ -471,16 +522,25 @@ async function guardarEscalasProducto(e) {
   actualizarEscalasDerivados();
 
   // Las filas totalmente vacías (tramo agregado y no completado) se ignoran.
-  const escalas = escalasEstado.filas
+  let escalas = escalasEstado.filas
     .map((f) => ({ desde: String(f.desde).trim(), precio: String(f.precio).trim() }))
     .filter((f) => f.desde !== '' || f.precio !== '');
 
+  // Doble faz con un solo renglón "desde 1" = precio fijo por hoja (el servidor pide ≥ 2 tramos para una escala).
+  const faz = escalasEstado.faz;
+  const body = { faz, escalas };
+  if (faz === 'doble' && escalas.length === 1 && escalas[0].desde === '1') {
+    body.escalas = [];
+    body.precio_doble = escalas[0].precio;
+  }
+
   btn.disabled = true;
   try {
-    const res = await api.put(`/api/productos/${escalasEstado.productoId}/escalas`, { escalas });
+    const res = await api.put(`/api/productos/${escalasEstado.productoId}/escalas`, body);
     await cargarProductos();
     const avisos = (res && res.advertencias) || [];
     if (avisos.length) {
+      escalasEstado.porFaz[faz].tiene = true;
       escalasEstado.tieneEscalas = true;
       document.getElementById('btn-escalas-quitar').classList.remove('oculto');
       okBox.innerHTML = `Guardado. Revisá: ${avisos.map((t) => escapeHtml(t)).join(' ')}`;
@@ -499,11 +559,16 @@ async function guardarEscalasProducto(e) {
 async function quitarEscalasProducto() {
   if (!escalasEstado) return;
   const p = productosCache.find((x) => x.id === escalasEstado.productoId);
-  if (!confirm(`¿Quitar las escalas de "${p ? p.descripcion : 'este producto'}"? Vuelve a cobrarse con un precio único (el del primer tramo, que después podés editar). No cambia los pedidos ya creados.`)) return;
+  const nombre = p ? p.descripcion : 'este producto';
+  const faz = escalasEstado.faz;
+  const aviso = faz === 'doble'
+    ? `¿Quitar los precios de doble faz de "${nombre}"? Vuelve a cobrarse por carilla, como antes (la doble faz sale 2 × el precio simple). No cambia los pedidos ya creados.`
+    : `¿Quitar las escalas de "${nombre}"? Vuelve a cobrarse con un precio único (el del primer tramo, que después podés editar). No cambia los pedidos ya creados.`;
+  if (!confirm(aviso)) return;
   const errorBox = document.getElementById('modal-escalas-error');
   errorBox.className = 'mensaje error oculto';
   try {
-    await api.put(`/api/productos/${escalasEstado.productoId}/escalas`, { escalas: [] });
+    await api.put(`/api/productos/${escalasEstado.productoId}/escalas`, faz === 'doble' ? { faz, escalas: [], precio_doble: null } : { faz, escalas: [] });
     cerrarModal('modal-escalas-fondo');
     await cargarProductos();
   } catch (e) {

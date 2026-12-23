@@ -59,3 +59,8 @@
   .escalas-fila { gap: var(--sp-1); grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 1fr) 34px; }
   .escalas-fila button.quitar { width: 34px; }
 }
+
+/* Pestañas Simple faz / Doble faz del modal de escalas */
+.escalas-tabs { display: flex; gap: var(--sp-1); margin-bottom: var(--sp-3); }
+.escalas-tabs button { flex: 1; }
+.escalas-tabs button[aria-pressed="true"] { font-weight: 600; }
